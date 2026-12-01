@@ -1,0 +1,16 @@
+dataset: olist
+source:
+   type: csv
+   path: data/raw
+tables:
+   - name: customers
+     file: olist_customers_dataset.csv
+   - name: orders
+     file: olist_orders_dataset.csv
+   - name: order_items
+     file: olist_order_items_dataset.csv
+   - name: products
+     file: olist_products_dataset.csv
+   - name: category_translation
+     file: product_category_name_translation.csv
+
