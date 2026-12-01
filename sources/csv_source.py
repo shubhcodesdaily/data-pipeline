@@ -2,6 +2,7 @@ import os
 import duckdb
 import psycopg2 #used to connect
 import yaml
+from psycopg2.extras import execute_values
 
 # Convert the yaml file to python dictiionary
 def load_config(path):
@@ -23,9 +24,7 @@ def load_csv_to_postgres(config_path, db_url):
         rows = rel.fetchall()
 
         cur.execute(f"TRUNCATE TABLE {table['name']}")
-        placeholders = ", ".join(["%s"] * len(cols))
-        insert_sql = f"INSERT INTO {table['name']} ({', '.join(cols)}) VALUES ({placeholders})"
-        cur.executemany(insert_sql, rows)
+        execute_values(cur, f"INSERT INTO {table['name']} ({', '.join(cols)}) VALUES %s", rows, page_size=5000)
         print(f"Loaded {len(rows)} rows into {table['name']}")
 
     conn.commit()
