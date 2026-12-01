@@ -1,0 +1,47 @@
+RULES = {
+    "orders_order_id_not_null":
+        "SELECT * FROM pg.orders WHERE order_id IS NULL",
+
+    "orders_purchase_ts_not_null":
+        "SELECT * FROM pg.orders WHERE order_purchase_timestamp IS NULL",
+
+    "order_items_price_non_negative":
+        "SELECT * FROM pg.order_items WHERE price < 0",
+
+    "orders_unique_order_id":
+        "SELECT order_id FROM pg.orders GROUP BY order_id HAVING COUNT(*) > 1",
+
+    "order_items_orphan_product":
+        "SELECT oi.* FROM pg.order_items oi "
+        "LEFT JOIN pg.products p ON oi.product_id = p.product_id "
+        "WHERE p.product_id IS NULL",
+
+    "order_items_null_product_id": 
+        "SELECT * FROM pg.order_items WHERE product_id IS NULL",
+
+    "customers_null_unique_id": 
+        "SELECT * FROM pg.customers WHERE customer_unique_id IS NULL",
+
+    "orders_orphan_customer": 
+        "SELECT o.* FROM pg.orders o LEFT JOIN pg.customers c "
+        "ON o.customer_id = c.customer_id WHERE c.customer_id IS NULL",
+
+        "order_items_duplicate_item_id": 
+        "SELECT order_id, order_item_id FROM pg.order_items "
+        "GROUP BY order_id, order_item_id HAVING COUNT(*) > 1",
+
+    "customers_duplicate_customer_id": 
+        "SELECT customer_id FROM pg.customers "
+        "GROUP BY customer_id HAVING COUNT(*) > 1",
+    
+    "order_items_negative_freight":
+        "SELECT * FROM pg.order_items WHERE freight_value < 0",
+
+    "orders_unknown_status":
+        "SELECT * FROM pg.orders WHERE order_status NOT IN "
+        "('delivered', 'shipped', 'canceled', 'unavailable', 'invoiced', "
+        "'processing', 'created', 'approved')",
+
+    "order_items_blank_seller":
+        "SELECT * FROM pg.order_items WHERE seller_id IS NULL OR TRIM(seller_id) = ''",        
+}
