@@ -50,3 +50,16 @@ CREATE TABLE category_translation (
     product_category_name TEXT PRIMARY KEY,
     product_category_name_english TEXT
 );
+
+CREATE TABLE IF NOT EXISTS dq_results (
+    run_at TIMESTAMP DEFAULT NOW(),
+    rule_name TEXT,
+    rejected_count INTEGER,
+    status TEXT
+
+CREATE TABLE IF NOT EXISTS rejects (
+    rejected_at TIMESTAMP DEFAULT NOW(),
+    rule_name TEXT,
+    source_table TEXT,
+    row_data TEXT    
+);
