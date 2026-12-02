@@ -1,2 +1,2 @@
-.venv/, data/raw/, .env, .DS_Store, data/clean/
+.venv/, data/raw/, .env, .DS_Store, data/clean/,.pytest_cache/,__pycache__/
 
