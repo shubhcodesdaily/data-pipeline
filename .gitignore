@@ -1,2 +1,2 @@
-.venv/, data/raw/, .env, .DS_Store
+.venv/, data/raw/, .env, .DS_Store, data/clean/
 
