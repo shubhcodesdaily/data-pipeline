@@ -2,8 +2,11 @@ from sources.postgres_source import connect_to_postgres
 from pipeline.quality import RULES
 from datetime import datetime
 import psycopg2
+import os
+from dotenv import load_dotenv
 
-DB_URL = "postgresql://postgres:postgres@localhost:5432/olist"
+load_dotenv()
+db_url = os.getenv("DB_URL")
 
 
 def run_rules(db_url):
@@ -38,4 +41,4 @@ def run_rules(db_url):
 
 
 if __name__ == "__main__":
-    run_rules(DB_URL)
+    run_rules(db_url)

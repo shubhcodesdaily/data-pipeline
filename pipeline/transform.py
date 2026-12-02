@@ -1,6 +1,9 @@
 from sources.postgres_source import connect_to_postgres
+import os
+from dotenv import load_dotenv
 
-DB_URL = "postgresql://postgres:postgres@localhost:5432/olist"
+load_dotenv()
+db_url = os.getenv("DB_URL")
 
 ENRICH_SQL = """
 CREATE OR REPLACE TABLE pg.orders_enriched AS
@@ -43,4 +46,4 @@ def build_enriched(db_url):
 
 
 if __name__ == "__main__":
-    build_enriched(DB_URL)
+    build_enriched(db_url)

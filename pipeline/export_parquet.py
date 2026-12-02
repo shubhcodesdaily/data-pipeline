@@ -1,7 +1,10 @@
 import os
 from sources.postgres_source import connect_to_postgres
+from dotenv import load_dotenv
 
-DB_URL = "postgresql://postgres:postgres@localhost:5432/olist"
+load_dotenv()
+
+db_url = os.getenv("DB_URL")
 OUT_DIR = "data/clean"
 CSV_DIR = "data/raw"
 
@@ -30,4 +33,4 @@ def export_all(db_url):
 
 
 if __name__ == "__main__":
-    export_all(DB_URL)
+    export_all(db_url)

@@ -1,13 +1,15 @@
+import os
 import subprocess
 from sources.postgres_source import connect_to_postgres
-
-DB_URL = "postgresql://postgres:postgres@localhost:5432/olist"
+from dotenv import load_dotenv
+load_dotenv()
+db_url = os.getenv("DB_URL")
 
 
 def test_bad_row_is_quarantined():
-    duck = connect_to_postgres(DB_URL)
+    duck = connect_to_postgres(db_url)
     import psycopg2
-    conn = psycopg2.connect(DB_URL)
+    conn = psycopg2.connect(db_url)
     cur = conn.cursor()
 
     cur.execute(
