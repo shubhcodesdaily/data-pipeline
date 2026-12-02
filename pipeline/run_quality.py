@@ -1,11 +1,15 @@
 from sources.postgres_source import connect_to_postgres
 from pipeline.quality import RULES
+from datetime import datetime
 import psycopg2
 
 DB_URL = "postgresql://postgres:postgres@localhost:5432/olist"
 
 
 def run_rules(db_url):
+    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+    print(f"Run ID: {run_id}")
+
     duck = connect_to_postgres(db_url)
     conn = psycopg2.connect(db_url)
     cur = conn.cursor()
@@ -14,9 +18,18 @@ def run_rules(db_url):
         count = duck.sql(f"SELECT COUNT(*) FROM ({query})").fetchall()[0][0]
         status = "pass" if count == 0 else "fail"
         cur.execute(
-            "INSERT INTO dq_results (rule_name, rejected_count, status) VALUES (%s, %s, %s)",
-            (name, count, status),
+            "INSERT INTO dq_results (run_id, rule_name, rejected_count, status) VALUES (%s, %s, %s, %s)",
+            (run_id, name, count, status),
         )
+
+        if count > 0:
+            bad_rows = duck.sql(query).fetchall()
+            for row in bad_rows:
+                cur.execute(
+                    "INSERT INTO rejects (run_id, rule_name, source_table, row_data) VALUES (%s, %s, %s, %s)",
+                    (run_id, name, query.split("FROM pg.")[1].split()[0], str(row)),
+                )
+
         print(f"{name}: {count} rejected ({status})")
 
     conn.commit()
