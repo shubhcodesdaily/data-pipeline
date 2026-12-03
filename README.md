@@ -1,152 +1,67 @@
-# Data-pipeline
+# Olist Data Pipeline
 
-A config-driven batch ETL pipeline that loads the Olist Brazilian e-commerce dataset into PostgreSQL, validates it with named data quality rules, builds an analytics-ready model, and exports clean Parquet.
+[![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yml)
 
-Built with Python, SQL, DuckDB, PostgreSQL 16 (Docker), Parquet and pytest.
+Turns raw e-commerce orders and live exchange rates into one analytics-ready table, where every order item has a delivery status and a USD price, and every bad row is quarantined rather than lost.
 
----
+**Built with:** Python · DuckDB · PostgreSQL · Parquet · pytest · GitHub Actions(CI/CD)
+
+## Highlights
+
+- **22x faster loads.** Cut a 245k-row load from 186s to 8.3s by replacing row-by-row inserts with batched inserts.
+- **43% smaller storage.** Parquet output is 25.4 MB against 44.5 MB of CSV.
+- **36% faster queries.** Moving joins into the transform cut a common revenue query from 0.88s to 0.57s (median of three runs).
+- **Data quality with an audit trail.** 12 named rules, results stored per run, and failing rows quarantined in a `rejects` table with a run ID.
+- **Two real sources.** Historical CSVs loaded into PostgreSQL, and a live API with retries, backoff and raw archiving.
+- **Tested on every push.** Eight unit tests run on GitHub Actions, on a clean machine, on every change.
+
+## What it produces
+
+`orders_enriched` has one row per order item, with the customer's location, the product's English category, a delivery status (delivered, in progress, or not fulfilled), and the price converted to USD on the purchase date, matched to the nearest earlier exchange rate. All 112,650 items convert, with none missing.
 
 ## Architecture
 
-```
-data/raw/*.csv
-      │   sources/csv_source.py   (config-driven, batched inserts, single transaction)
-      ▼
-PostgreSQL: customers, orders, order_items, products, category_translation
-      │   sources/postgres_source.py   (DuckDB attached to PostgreSQL)
-      ▼
-pipeline/run_quality.py ──► dq_results  (one row per rule per run, with run_id)
-      │                └──► rejects     (failing rows quarantined, with rule name + run_id)
-      ▼
-pipeline/transform.py ──► orders_enriched  (grain: one row per order item)
-      │
-      ▼
-pipeline/export_parquet.py ──► data/clean/*.parquet  (clean tables only)
-```
+The pipeline follows a bronze, silver, gold layering:
 
----
+- **Bronze (raw):** Olist CSV files in `data/raw`, and the untouched Frankfurter JSON response.
+- **Silver (clean):** Five typed Olist tables in PostgreSQL, and the flattened `exchange_rates` table. Quality rules run here.
+- **Gold (analytics):** `orders_enriched`, one row per order item, with customer, product, delivery status and USD price.
 
-## Progress and measured results
+Rejected rows are quarantined in a `rejects` table with the rule name and run ID. Results are kept per run in `dq_results`.
 
-All figures were measured on a 2.3 GHz Intel MacBook Pro, with PostgreSQL 16 running locally in Docker. Query timings are the median of three runs.
+## Sources
 
-### 1. Ingestion
+**Olist historical CSV.** Nine files, of which five are loaded. Each table is defined in `config/olist.yaml`, so adding a dataset means adding a config, not changing code.
 
-| Table | Rows loaded | Matches source |
-|---|---:|:---:|
-| customers | 99,441 | ✅ |
-| orders | 99,441 | ✅ |
-| order_items | 112,650 | ✅ |
-| products | 32,951 | ✅ |
-| category_translation | 71 | ✅ |
-| **Total** | **344,554** | |
+**Frankfurter exchange-rate API.** Daily rates for 2016 to 2018, fetched in one range request with timeouts and retries with exponential backoff. The raw response is archived before flattening, giving 27,113 rate rows.
 
-- Tables and files are defined in `config/olist.yaml`, so a new dataset needs a new config, not new code.
-- Each table is truncated and reloaded inside **one transaction**: a failure rolls back everything, so no partial data is left behind.
-- Reruns are idempotent: repeated runs leave identical row counts.
+## Design decisions
 
-### 2. Load performance
+- **Config-driven ingestion:** the loader is fixed, and each dataset is described in YAML.
+- **Batched inserts:** `execute_values` sends rows in batches of 5,000.
+- **Transactional loads:** each load runs inside one transaction, so a failure leaves no partial data.
+- **Quarantine, not drop:** bad rows go to `rejects` with their rule name, so nothing is silently lost.
+- **Local full-data checks, CI unit tests:** fast, isolated tests run on every push. Full-data validation runs locally, since the dataset is too large to keep in the repository.
+- **DuckDB, not Spark:** at this data size, a single-machine engine is faster and simpler. Spark becomes the right choice at much larger scale.
 
-| Version | Method | Wall-clock time |
-|---|---|---:|
-| Baseline | row-by-row `executemany` | 186.2 s |
-| Optimised | batched `execute_values` (5,000 rows per batch) | 8.3 s |
+## Reproduce locally
 
-**~22x faster (95.6% less load time)** for 344,554 rows. The baseline ran at 14% CPU, showing the load was dominated by per-row round trips to the database; batching reduced the number of statements from roughly 345,000 to roughly 70. Both versions are preserved as separate commits.
+Requires Python 3.12, Docker, and a `.env` file with `DB_URL`. Copy `.env.example` to `.env` and fill in your values.
 
-### 3. Data quality
+1. Start PostgreSQL: `docker run --name olist-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=olist -p 5432:5432 -d postgres:16`
+2. Install dependencies: `pip install -r requirements.txt`
+3. Create the schema: `docker exec -i olist-db psql -U postgres -d olist < schema.sql`
+4. Load Olist CSVs: `python -m sources.csv_source`
+5. Fetch and load exchange rates: `python -m sources.frankfurter_source`
+6. Build the enriched table: `python -m pipeline.transform`
+7. Run data quality checks: `python -m pipeline.run_quality`
+8. Export clean tables to Parquet: `python -m pipeline.export_parquet`
+9. Run tests: `python -m pytest -v`
 
-- **13 named rules** covering completeness, uniqueness, validity, referential integrity and consistency.
-- Results are persisted to `dq_results` on every run, tagged with a `run_id`, giving a queryable history.
-- Failing rows are **quarantined** in `rejects` with the rule name and `run_id`, never silently dropped. `rejects` and `dq_results` are excluded from analyst-facing output.
-- Current result on the Olist data: **13/13 rules pass, 0 rows rejected**, and 0 purchase dates outside the expected 2016 to 2018 range.
-- **Verified the rules catch bad data:** an injected order item with a negative price and a non-existent product was caught by both expected rules (`order_items_price_non_negative`, `order_items_orphan_product`). This is now an automated end-to-end test.
+## Limitations and next steps
 
-### 4. Transformation
-
-`orders_enriched` joins order items, orders, customers, products and the category translation into one table, rebuilt on every run.
-
-- **112,650 rows**, exactly matching `order_items`, with **0 duplicate grain keys** (`order_id`, `order_item_id`).
-- Derived fields computed once in the model: `delivery_days` and `delivery_status`.
-
-| delivery_status | Order items | Share |
-|---|---:|---:|
-| delivered | 110,189 | 97.8% |
-| in_progress | 1,912 | 1.7% |
-| not_fulfilled | 549 | 0.5% |
-
-**Query performance** (revenue by state and category, 1,394 result groups):
-
-| Query | Runs (s) | Median |
-|---|---|---:|
-| Raw 5-table join | 1.783, 0.882, 0.812 | 0.882 s |
-| `orders_enriched` | 0.677, 0.567, 0.552 | 0.567 s |
-
-**~36% faster**, with simpler SQL for analysts. Both queries return identical results.
-
-### 5. Storage
-
-| Table | CSV | Parquet | Reduction |
-|---|---:|---:|---:|
-| customers | 9.0 MB | 7.0 MB | 23% |
-| orders | 17.7 MB | 9.5 MB | 46% |
-| order_items | 15.4 MB | 7.5 MB | 51% |
-| products | 2.4 MB | 1.4 MB | 43% |
-| **Total** | **44.5 MB** | **25.4 MB** | **~43%** |
-
-`category_translation` (71 rows) is too small to measure meaningfully and is excluded from the total.
-
-### 6. Testing
-
-4 automated tests with pytest, running in about 1 second:
-
-- `orders_enriched` row count equals `order_items` (no rows dropped or duplicated by joins)
-- no duplicate grain keys
-- `delivery_status` logic is correct
-- end-to-end: a bad row is quarantined in `rejects`, with automatic cleanup
-
----
-
-## How to run
-
-```bash
-# 1. Start PostgreSQL
-docker run --name olist-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=olist -p 5432:5432 -d postgres:16
-
-# 2. Environment
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env          # set DB_URL
-
-# 3. Data: download the Olist dataset from Kaggle and place the CSVs in data/raw/
-
-# 4. Pipeline
-docker exec -i olist-db psql -U postgres -d olist < schema.sql
-python3 sources/csv_source.py
-python3 -m pipeline.run_quality
-python3 -m pipeline.transform
-python3 -m pipeline.export_parquet
-
-# 5. Tests
-python3 -m pytest -v
-```
-
----
-
-## Key design decisions
-
-- **DuckDB over Spark:** at ~345k rows, a single-machine engine is faster and simpler. Spark becomes the right choice when data outgrows one machine.
-- **No foreign keys in the raw layer:** keeps loads independent of table order; referential integrity is enforced by quality rules instead, so violations are reported rather than blocking the load.
-- **Quarantine, don't drop:** bad rows stay inspectable and reprocessable.
-- **Run IDs:** every quality result and rejected row traces back to a single run.
-
----
-
-## Roadmap
-
-- [ ] CI with GitHub Actions running the test suite on every push
-- [ ] Move all connection settings to `.env`
-- [ ] JSON API source (Frankfurter exchange rates) with retries and raw responses saved
-- [ ] Incremental loading from PostgreSQL using a timestamp watermark
-- [ ] Orchestration (cron or Airflow)
-- [ ] Streaming source with Kafka (optional)
+- Every run is a full reload. An incremental load using a timestamp watermark is the next step.
+- Orchestration is manual. A scheduler such as cron or Airflow would run the steps automatically.
+- The quality rules and the transform are specific to Olist. Moving them into config would make the pipeline reusable across datasets.
+- Timings are from single-machine runs on a 2.3 GHz Intel MacBook.
+- Kafka streaming is not implemented.
