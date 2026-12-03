@@ -1,6 +1,7 @@
 from sources.postgres_source import connect_to_postgres
 import os
 from dotenv import load_dotenv
+from datetime import date
 
 load_dotenv()
 db_url = os.getenv("DB_URL")
@@ -54,6 +55,15 @@ LEFT JOIN order_rates orr ON o.order_id = orr.order_id
 LEFT JOIN rates r ON orr.rate_date = r.rate_date
 """
 
+def nearest_prior_rate(target_date, available_dates):
+    """Return the latest date on or before target_date, or None if none exists."""
+    candidates = [d for d in available_dates if d <= target_date]
+    return max(candidates) if candidates else None
+
+
+def convert_to_usd(price_brl, brl_per_eur, usd_per_eur):
+    """Convert BRL to USD by going through EUR, the base currency of the rates."""
+    return price_brl / brl_per_eur * usd_per_eur
 
 def build_enriched(db_url):
     duck = connect_to_postgres(db_url)
