@@ -4,7 +4,7 @@
 
 Turns raw e-commerce orders and live exchange rates into one analytics-ready table, where every order item has a delivery status and a USD price, and every bad row is quarantined rather than lost.
 
-**Built with:** Python · DuckDB · PostgreSQL · Parquet · pytest · GitHub Actions(CI/CD)
+**Built with:** Python · DuckDB · PostgreSQL · Parquet · pytest ·Orchestration ·GitHub Actions(CI/CD) ·Analytical Query Table
 
 ## Highlights
 
@@ -18,6 +18,91 @@ Turns raw e-commerce orders and live exchange rates into one analytics-ready tab
 ## What it produces
 
 `orders_enriched` has one row per order item, with the customer's location, the product's English category, a delivery status (delivered, in progress, or not fulfilled), and the price converted to USD on the purchase date, matched to the nearest earlier exchange rate. All 112,650 items convert, with none missing.
+
+
+
+## Analytical outputs
+
+Answered from the gold table `orders_enriched` (delivered items, revenue in USD).
+
+<table>
+<tr><th>Business question</th><th>Result</th><th>SQL</th></tr>
+
+<tr>
+<td><b>1. Where does revenue come from?</b></td>
+<td>São Paulo: <b>$1.50M</b>, 42% of items<br>Top 5 states: <b>77%</b> of items</td>
+<td><pre lang="sql">SELECT customer_state,
+  ROUND(SUM(price_usd)::numeric, 2) AS revenue_usd,
+  ROUND(100.0 * COUNT(*)
+    / SUM(COUNT(*)) OVER (), 1) AS pct_items
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY customer_state
+ORDER BY revenue_usd DESC LIMIT 5;</pre></td>
+</tr>
+
+<tr>
+<td><b>2. How reliably are orders fulfilled?</b></td>
+<td>Delivered: <b>97.8%</b><br>In progress: 1.7%<br>Not fulfilled: 0.5%</td>
+<td><pre lang="sql">SELECT delivery_status, COUNT(*) AS items,
+  ROUND(100.0 * COUNT(*)
+    / SUM(COUNT(*)) OVER (), 1) AS pct
+FROM orders_enriched
+GROUP BY delivery_status
+ORDER BY items DESC;</pre></td>
+</tr>
+
+<tr>
+<td><b>3. Where do customers wait longest?</b></td>
+<td>Pará: <b>23.7 days</b><br>São Paulo: 8.7 days<br>National: 12.4 days<br><b>2.7x</b> gap</td>
+<td><pre lang="sql">SELECT customer_state,
+  ROUND(AVG(delivery_days)::numeric, 1) AS avg_days,
+  COUNT(*) AS items
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY customer_state
+HAVING COUNT(*) >= 500  -- exclude small samples
+ORDER BY avg_days DESC LIMIT 5;</pre></td>
+</tr>
+
+<tr>
+<td><b>4. Which categories drive revenue?</b></td>
+<td>Health & beauty: <b>$362.5k</b> (9.2%)<br>Top 5 = only <b>40%</b> of revenue<br>Watches earn <b>2x</b> per item vs bed & bath</td>
+<td><pre lang="sql">SELECT category,
+  ROUND(SUM(price_usd)::numeric, 2) AS revenue_usd,
+  ROUND(100.0 * SUM(price_usd)::numeric
+    / SUM(SUM(price_usd)::numeric) OVER (), 1) AS pct_revenue,
+  ROUND((SUM(price_usd) / COUNT(*))::numeric, 2) AS avg_per_item
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY category
+ORDER BY revenue_usd DESC LIMIT 5;</pre></td>
+</tr>
+
+<tr>
+<td><b>5. How did revenue grow?</b></td>
+<td><b>2.6x</b> year on year<br>(H1 2017 $614.9k → H1 2018 $1.62M)<br>Peak: Nov 2017, <b>+49.5%</b> (Black Friday)</td>
+<td><pre lang="sql">WITH monthly AS (
+  SELECT DATE_TRUNC('month', purchased_at)::date AS month,
+         SUM(price_usd)::numeric AS revenue
+  FROM orders_enriched
+  WHERE delivery_status = 'delivered'
+  GROUP BY 1
+), spine AS (  -- one row per month, so LAG never skips a gap
+  SELECT generate_series('2017-01-01'::date,
+    '2018-06-01'::date, interval '1 month')::date AS month
+)
+SELECT s.month,
+  ROUND(COALESCE(m.revenue, 0), 2) AS revenue_usd,
+  ROUND(100.0 * (COALESCE(m.revenue, 0)
+    - LAG(COALESCE(m.revenue, 0)) OVER (ORDER BY s.month))
+    / NULLIF(LAG(COALESCE(m.revenue, 0))
+      OVER (ORDER BY s.month), 0), 1) AS mom_growth_pct
+FROM spine s
+LEFT JOIN monthly m ON m.month = s.month
+ORDER BY s.month;</pre></td>
+</tr>
+</table>
 
 ## Architecture
 
