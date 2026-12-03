@@ -1,29 +1,65 @@
 # Olist Data Pipeline
 
-[![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yml)
+[![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml)
 
-Turns raw e-commerce orders and live exchange rates into one analytics-ready table, where every order item has a delivery status and a USD price, and every bad row is quarantined rather than lost.
+> Messy, multi-source e-commerce data in. A trusted, analytics-ready table out, with every rejected row accounted for.
 
-**Built with:** Python · DuckDB · PostgreSQL · Parquet · pytest ·Orchestration ·GitHub Actions(CI/CD) ·Analytical Query Table
+This pipeline takes **344,554 rows** of real Brazilian marketplace data (Olist) and a **live exchange-rate API**, validates every row against named quality rules, and produces one gold table where each order item has a delivery status and a USD price. Bad rows are never silently dropped: they're quarantined with the rule they broke and the run that caught them.
 
-## Highlights
+**Built with:** Python · SQL · DuckDB · PostgreSQL · Parquet · pytest · GitHub Actions (CI/CD) · Docker
 
-- **22x faster loads.** Cut a 245k-row load from 186s to 8.3s by replacing row-by-row inserts with batched inserts.
-- **43% smaller storage.** Parquet output is 25.4 MB against 44.5 MB of CSV.
-- **36% faster queries.** Moving joins into the transform cut a common revenue query from 0.88s to 0.57s (median of three runs).
-- **Data quality with an audit trail.** 12 named rules, results stored per run, and failing rows quarantined in a `rejects` table with a run ID.
-- **Two real sources.** Historical CSVs loaded into PostgreSQL, and a live API with retries, backoff and raw archiving.
-- **Tested on every push.** Eight unit tests run on GitHub Actions, on a clean machine, on every change.
+---
 
-## What it produces
+## At a glance
 
-`orders_enriched` has one row per order item, with the customer's location, the product's English category, a delivery status (delivered, in progress, or not fulfilled), and the price converted to USD on the purchase date, matched to the nearest earlier exchange rate. All 112,650 items convert, with none missing.
+| | Result | How it was achieved |
+|---|---|---|
+| ⚡ **Load speed** | **186s → 8.3s (22x faster)** for 344,554 rows | Replaced row-by-row inserts with batched `execute_values` after profiling showed the load ran at 14% CPU, waiting on round trips |
+| 🔍 **Query speed** | **0.88s → 0.57s (36% faster)**, median of 3 runs | Moved five-table joins into a pre-built gold table |
+| 💾 **Storage** | **44.5 MB → 25.4 MB (43% smaller)** | Columnar Parquet export of the clean layer |
+| ✅ **Data quality** | **13 named rules**, 0 rows rejected on clean data | Completeness, uniqueness, validity and referential checks, proven by injecting a bad row |
+| 🔁 **Orchestration** | **Full pipeline in 14.2s**, one command | Runner executes each step in order and stops at the first failure |
+| 🧪 **Testing** | **8 unit tests on every push**, plus 4 full-data tests | Offline tests in CI; integration tests run against the real database |
 
+All timings measured on a 2.3 GHz Intel MacBook with PostgreSQL 16 in Docker.
 
+---
+
+## Why I built this
+
+Most data problems aren't about writing a query. They're about whether you can **trust** the data behind it.
+
+A marketplace keeps orders, customers and products in separate files, with errors mixed in: missing IDs, impossible prices, orphaned records. Load that straight into a dashboard and the numbers can be wrong, with no way to tell which rows caused it.
+
+I wanted to build the part that comes before the dashboard: a pipeline that loads data repeatably, checks it rule by rule, keeps an audit trail of what it rejected, and only then hands analysts a clean table.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A[Olist CSVs<br/>5 tables] --> B[(PostgreSQL<br/>raw tables)]
+    C[Frankfurter API<br/>daily FX rates] --> D[Raw JSON<br/>archive] --> E[(exchange_rates)]
+    B --> F{13 quality<br/>rules}
+    F -- pass --> G[(orders_enriched<br/>gold table)]
+    F -- fail --> H[(rejects<br/>+ run_id)]
+    F --> I[(dq_results<br/>per run)]
+    E --> G
+    G --> J[Parquet export]
+```
+
+| Layer | Contents | Purpose |
+|---|---|---|
+| **Bronze** (raw) | Olist CSVs, untouched Frankfurter JSON | Reprocess anytime without re-downloading |
+| **Silver** (clean) | 5 typed Olist tables, `exchange_rates` (27,113 rows) | Quality rules run here |
+| **Gold** (analytics) | `orders_enriched` (112,650 rows, 0 duplicate keys) | One row per order item, ready for analysts |
+
+---
 
 ## Analytical outputs
 
-Answered from the gold table `orders_enriched` (delivered items, revenue in USD).
+Five business questions, answered from the gold table (delivered items, revenue in USD).
 
 <table>
 <tr><th>Business question</th><th>Result</th><th>SQL</th></tr>
@@ -104,49 +140,123 @@ ORDER BY s.month;</pre></td>
 </tr>
 </table>
 
-## Architecture
+### What I'd recommend to the business
 
-The pipeline follows a bronze, silver, gold layering:
+The data points to actions, not just observations:
 
-- **Bronze (raw):** Olist CSV files in `data/raw`, and the untouched Frankfurter JSON response.
-- **Silver (clean):** Five typed Olist tables in PostgreSQL, and the flattened `exchange_rates` table. Quality rules run here.
-- **Gold (analytics):** `orders_enriched`, one row per order item, with customer, product, delivery status and USD price.
+1. **Fix speed, not reliability.** 97.8% of items already arrive, but Pará customers wait 2.7x longer than São Paulo's. A regional carrier or fulfilment partner in the North and North-East would likely do more for customer experience than further work on fulfilment rates.
+2. **Protect the core, grow beyond it.** São Paulo drives 42% of volume. That's a strength and a concentration risk. The fastest-growing opportunity is likely in under-served regions, once delivery times improve.
+3. **Plan for November.** Black Friday lifted revenue 49.5% in one month, followed by a 27% drop. Warehouse and carrier capacity should be booked ahead of Q4.
+4. **Use category economics in marketing.** Watches & gifts earns about $59 per item against $28 for bed, bath & table. Campaigns that optimise for revenue per order should weight high-value categories, not just volume.
 
-Rejected rows are quarantined in a `rejects` table with the rule name and run ID. Results are kept per run in `dq_results`.
+*These are hypotheses from historical data, to be tested before acting on them.*
 
-## Sources
+### Data decisions worth noting
 
-**Olist historical CSV.** Nine files, of which five are loaded. Each table is defined in `config/olist.yaml`, so adding a dataset means adding a config, not changing code.
+- **Small samples excluded.** Without a minimum of 500 items, Roraima tops the delivery-time ranking on a handful of orders.
+- **A hidden gap caught.** My first growth query used `LAG` directly, which compares with the previous *row*, not the previous *month*. November 2016 had no data, so it was silently skipped. A calendar spine (`generate_series`) fixed it.
+- **2016 excluded from growth.** Trading was too sparse (under $13k across three months), producing meaningless growth figures above 30,000%.
+- **Recent months may be understated.** Orders near the dataset's cut-off are less likely to have reached "delivered" status.
 
-**Frankfurter exchange-rate API.** Daily rates for 2016 to 2018, fetched in one range request with timeouts and retries with exponential backoff. The raw response is archived before flattening, giving 27,113 rate rows.
+---
 
-## Design decisions
+## Engineering decisions
 
-- **Config-driven ingestion:** the loader is fixed, and each dataset is described in YAML.
-- **Batched inserts:** `execute_values` sends rows in batches of 5,000.
-- **Transactional loads:** each load runs inside one transaction, so a failure leaves no partial data.
-- **Quarantine, not drop:** bad rows go to `rejects` with their rule name, so nothing is silently lost.
-- **Local full-data checks, CI unit tests:** fast, isolated tests run on every push. Full-data validation runs locally, since the dataset is too large to keep in the repository.
-- **DuckDB, not Spark:** at this data size, a single-machine engine is faster and simpler. Spark becomes the right choice at much larger scale.
+| Decision | Why | Trade-off |
+|---|---|---|
+| **Config-driven ingestion** | A new dataset needs a YAML file, not new code | Rules and transforms are still Olist-specific (see roadmap) |
+| **Batched inserts** (`execute_values`, 5,000 rows) | Cut load time 22x by removing per-row round trips | Larger batches use more memory |
+| **Transactional loads** | A failure mid-load rolls back everything, so no partial data | Tables are briefly unavailable during a full reload |
+| **Quarantine, don't drop** | Bad rows stay inspectable and reprocessable, with rule name and run ID | Extra storage for rejects |
+| **No foreign keys in the raw layer** | Loads don't depend on table order; integrity is enforced by quality rules instead | The database won't block an orphan row, the rules report it |
+| **Raw API archive before flattening** | Reprocess without calling the API again, which protects against rate limits and parsing bugs | Extra disk space |
+| **Nearest prior exchange rate** | Weekend and holiday orders still get a valid rate | A Saturday order uses Friday's rate |
+| **DuckDB, not Spark** | At ~345k rows, a single-machine engine is faster and simpler | Spark becomes the right choice when data outgrows one machine |
+| **Secrets in `.env`, not code** | The database URL never reaches GitHub; CI uses GitHub Secrets | Each environment needs its own `.env` |
 
-## Reproduce locally
+---
 
-Requires Python 3.12, Docker, and a `.env` file with `DB_URL`. Copy `.env.example` to `.env` and fill in your values.
+## Testing and CI/CD
 
-1. Start PostgreSQL: `docker run --name olist-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=olist -p 5432:5432 -d postgres:16`
-2. Install dependencies: `pip install -r requirements.txt`
-3. Create the schema: `docker exec -i olist-db psql -U postgres -d olist < schema.sql`
-4. Load Olist CSVs: `python -m sources.csv_source`
-5. Fetch and load exchange rates: `python -m sources.frankfurter_source`
-6. Build the enriched table: `python -m pipeline.transform`
-7. Run data quality checks: `python -m pipeline.run_quality`
-8. Export clean tables to Parquet: `python -m pipeline.export_parquet`
-9. Run tests: `python -m pytest -v`
+Two kinds of tests, each answering a different question:
 
-## Limitations and next steps
+| Type | What it checks | Where it runs |
+|---|---|---|
+| **Unit tests** (8) | Delivery status logic, nearest-rate matching, BRL to USD conversion, API flattening, retry with backoff | GitHub Actions, on every push, on a clean Ubuntu machine |
+| **Integration tests** (4) | Row counts match the source, no duplicate grain keys, status logic on real data, bad rows quarantined end to end | Locally, against the full PostgreSQL database |
 
-- Every run is a full reload. An incremental load using a timestamp watermark is the next step.
-- Orchestration is manual. A scheduler such as cron or Airflow would run the steps automatically.
-- The quality rules and the transform are specific to Olist. Moving them into config would make the pipeline reusable across datasets.
-- Timings are from single-machine runs on a 2.3 GHz Intel MacBook.
-- Kafka streaming is not implemented.
+The full dataset stays out of the repository, so CI runs the fast offline tests while full-data validation runs locally.
+
+**What CI caught:** on its first runs, CI exposed three gaps my laptop hid: a missing `pytest` dependency, a database URL that only existed in my local `.env`, and tests that silently depended on a running database. Fixing them is why the unit tests are now fully self-contained.
+
+---
+
+## Run it yourself
+
+**Requirements:** Python 3.12, Docker, and a copy of the [Olist dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) in `data/raw/`.
+
+```bash
+# 1. Start PostgreSQL
+docker run --name olist-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=olist -p 5432:5432 -d postgres:16
+
+# 2. Set up the environment
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # then set DB_URL
+
+# 3. Create the schema
+docker exec -i olist-db psql -U postgres -d olist < schema.sql
+
+# 4. Run the whole pipeline (load, fetch rates, transform, quality checks, Parquet export)
+python3 -m pipeline.run_all
+
+# 5. Run the tests
+python3 -m pytest tests/test_unit.py -v      # fast, offline
+python3 -m pytest -v                         # includes full-data checks
+```
+
+---
+
+## Project structure
+
+```
+data-pipeline/
+├── config/olist.yaml            # dataset definition: files, tables, paths
+├── sources/
+│   ├── csv_source.py            # batched, transactional CSV loader
+│   ├── frankfurter_source.py    # API fetch, retries, raw archive, flatten, load
+│   └── postgres_source.py       # DuckDB attached to PostgreSQL
+├── pipeline/
+│   ├── quality.py               # 13 named quality rules
+│   ├── run_quality.py           # runs rules, writes dq_results and rejects
+│   ├── transform.py             # builds orders_enriched with USD conversion
+│   ├── export_parquet.py        # clean tables to Parquet
+│   └── run_all.py               # one-command orchestration
+├── tests/                       # unit tests (CI) and integration tests (local)
+├── .github/workflows/tests.yml  # CI on every push
+├── schema.sql
+└── .env.example
+```
+
+---
+
+## What I learned
+
+- **Measure before optimising.** The load wasn't slow because of Python. A 14% CPU reading showed it was waiting on 345,000 individual database round trips. Batching fixed it.
+- **A test that can't fail isn't a test.** The quality rules only proved themselves when I injected a deliberately bad row and watched it get quarantined.
+- **Check results, don't trust them.** The `LAG` gap and the small-sample delivery ranking both produced plausible-looking numbers that were wrong.
+- **CI is a second opinion.** It found three problems my own machine had been quietly covering for.
+
+---
+
+## Roadmap
+
+- [ ] **Incremental loading** with a timestamp watermark, so runs process only new data instead of a full reload
+- [ ] **Incremental API fetch**, requesting only dates after the latest stored rate
+- [ ] **Quality rules for `exchange_rates`** (positive rates, no duplicates, BRL and USD present daily)
+- [ ] **Config-driven rules and transforms**, then a second dataset from another sector to prove reuse
+- [ ] **Scheduling** with cron or Airflow, plus an alert when the rejected rate crosses a threshold
+
+---
+
+*Built by Shubh as a portfolio project. Feedback welcome via issues.*
