@@ -7,6 +7,23 @@ db_url = os.getenv("DB_URL")
 
 ENRICH_SQL = """
 CREATE OR REPLACE TABLE pg.orders_enriched AS
+WITH rates AS (
+    SELECT
+        rate_date,
+        MAX(CASE WHEN target_currency = 'BRL' THEN rate END) AS brl_per_eur,
+        MAX(CASE WHEN target_currency = 'USD' THEN rate END) AS usd_per_eur
+    FROM pg.exchange_rates
+    GROUP BY rate_date
+),
+order_rates AS (
+    SELECT
+        o.order_id,
+        o.order_purchase_timestamp,
+        (SELECT r.rate_date FROM rates r
+         WHERE r.rate_date <= CAST(o.order_purchase_timestamp AS DATE)
+         ORDER BY r.rate_date DESC LIMIT 1) AS rate_date
+    FROM pg.orders o
+)
 SELECT
     oi.order_id,
     oi.order_item_id,
@@ -19,19 +36,22 @@ SELECT
         WHEN o.order_status = 'delivered' AND o.order_delivered_customer_date IS NOT NULL THEN 'delivered'
         WHEN o.order_status IN ('canceled', 'unavailable') THEN 'not_fulfilled'
         ELSE 'in_progress'
-    END AS delivery_status,          
+    END AS delivery_status,
     c.customer_unique_id,
     c.customer_city,
     c.customer_state,
     oi.product_id,
     COALESCE(ct.product_category_name_english, p.product_category_name) AS category,
     oi.price,
-    oi.freight_value
+    oi.freight_value,
+    oi.price / r.brl_per_eur * r.usd_per_eur AS price_usd
 FROM pg.order_items oi
 JOIN pg.orders o ON oi.order_id = o.order_id
 JOIN pg.customers c ON o.customer_id = c.customer_id
 LEFT JOIN pg.products p ON oi.product_id = p.product_id
 LEFT JOIN pg.category_translation ct ON p.product_category_name = ct.product_category_name
+LEFT JOIN order_rates orr ON o.order_id = orr.order_id
+LEFT JOIN rates r ON orr.rate_date = r.rate_date
 """
 
 
