@@ -1,6 +1,6 @@
 # Olist Data Pipeline
 
-[![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yml)
+[![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yml)
 
 Turns raw e-commerce orders and live exchange rates into one analytics-ready table, where every order item has a delivery status and a USD price, and every bad row is quarantined rather than lost.
 
