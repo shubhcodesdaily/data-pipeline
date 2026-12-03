@@ -6,7 +6,7 @@
 
 This pipeline takes **344,554 rows** of real Brazilian marketplace data (Olist) and a **live exchange-rate API**, validates every row against named quality rules, and produces one gold table where each order item has a delivery status and a USD price. Bad rows are never silently dropped: they're quarantined with the rule they broke and the run that caught them.
 
-**Built with:** Python · SQL · DuckDB · PostgreSQL · Parquet · pytest · GitHub Actions (CI/CD) · Docker
+**Built with:** Python · SQL · DuckDB · PostgreSQL · Docker · Parquet · pytest · GitHub Actions (CI/CD) ·Orchestration · Analytical Table
 
 ---
 
