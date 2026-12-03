@@ -45,3 +45,10 @@ RULES = {
     "order_items_blank_seller":
         "SELECT * FROM pg.order_items WHERE seller_id IS NULL OR TRIM(seller_id) = ''",        
 }
+
+def delivery_status(order_status, delivered_at):
+    if order_status == "delivered" and delivered_at is not None:
+        return "delivered"
+    if order_status in ("canceled", "unavailable"):
+        return "not_fulfilled"
+    return "in_progress"
