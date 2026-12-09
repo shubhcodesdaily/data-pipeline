@@ -3,6 +3,8 @@ import json
 import time
 import requests
 import psycopg2
+from datetime import date, datetime, timedelta
+from pipeline.watermark import get_watermark, set_watermark
 
 BASE_URL = "https://api.frankfurter.dev/v1"
 RAW_DIR = "data/raw"
@@ -68,11 +70,50 @@ def load_rates_to_postgres(rows, db_url):
     conn.close()
     return len(rows)
 
+
+SOURCE = "frankfurter_rates"
+
+
+def load_incremental(db_url):
+    conn = psycopg2.connect(db_url)
+    cur = conn.cursor()
+    watermark = get_watermark(cur, SOURCE, "SELECT MAX(rate_date) FROM exchange_rates")
+
+    if watermark is None:
+        start = date(2016, 1, 1)
+    else:
+        if isinstance(watermark, datetime):
+            watermark = watermark.date()
+        start = watermark + timedelta(days=1)
+    end = date.today()
+
+    if start > end:
+        print("Rates already up to date")
+        conn.close()
+        return 0
+
+    data = fetch_rates(start.isoformat(), end.isoformat())
+    save_raw(data, f"frankfurter_rates_{start}_{end}.json")
+    rows = flatten_rates(data)
+
+    if rows:
+        execute_values(
+            cur,
+            "INSERT INTO exchange_rates (rate_date, base_currency, target_currency, rate) VALUES %s "
+            "ON CONFLICT (rate_date, target_currency) DO UPDATE SET rate = EXCLUDED.rate",
+            rows,
+            page_size=5000,
+        )
+        set_watermark(cur, SOURCE, max(r[0] for r in rows))
+
+    conn.commit()
+    cur.close()
+    conn.close()
+    print(f"Rates {start} to {end}: {len(rows)} new or updated rows")
+    return len(rows)
+
 if __name__ == "__main__":
     from dotenv import load_dotenv
     load_dotenv()
-    data = fetch_rates("2016-01-01", "2018-12-31")
-    save_raw(data, "frankfurter_rates_2016_2018.json")
-    rows = flatten_rates(data)
-    count = load_rates_to_postgres(rows, os.getenv("DB_URL"))
-    print(f"Loaded {count} rate rows into exchange_rates")
+    load_incremental(os.getenv("DB_URL"))
+
