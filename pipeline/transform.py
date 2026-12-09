@@ -6,8 +6,7 @@ from datetime import date
 load_dotenv()
 db_url = os.getenv("DB_URL")
 
-ENRICH_SQL = """
-CREATE OR REPLACE TABLE pg.orders_enriched AS
+ENRICH_SELECT = """
 WITH rates AS (
     SELECT
         rate_date,
@@ -53,7 +52,10 @@ LEFT JOIN pg.products p ON oi.product_id = p.product_id
 LEFT JOIN pg.category_translation ct ON p.product_category_name = ct.product_category_name
 LEFT JOIN order_rates orr ON o.order_id = orr.order_id
 LEFT JOIN rates r ON orr.rate_date = r.rate_date
+WHERE {filter}
 """
+
+ENRICH_SQL = "CREATE OR REPLACE TABLE pg.orders_enriched AS " + ENRICH_SELECT.format(filter="TRUE")
 
 def nearest_prior_rate(target_date, available_dates):
     """Return the latest date on or before target_date, or None if none exists."""
