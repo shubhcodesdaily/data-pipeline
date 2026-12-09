@@ -43,7 +43,19 @@ RULES = {
         "'processing', 'created', 'approved')",
 
     "order_items_blank_seller":
-        "SELECT * FROM pg.order_items WHERE seller_id IS NULL OR TRIM(seller_id) = ''",        
+        "SELECT * FROM pg.order_items WHERE seller_id IS NULL OR TRIM(seller_id) = ''",
+
+        "exchange_rates_positive": (
+        "SELECT * FROM pg.exchange_rates WHERE rate IS NULL OR rate <= 0"
+    ),
+    "exchange_rates_brl_usd_daily": (
+        "SELECT rate_date FROM pg.exchange_rates GROUP BY rate_date "
+        "HAVING COUNT(*) FILTER (WHERE target_currency IN ('BRL', 'USD')) < 2"
+    ),
+    "exchange_rates_brl_in_range": (
+        "SELECT * FROM pg.exchange_rates "
+        "WHERE target_currency = 'BRL' AND (rate < 2 OR rate > 10)"
+    ),            
 }
 
 def delivery_status(order_status, delivered_at):
