@@ -24,15 +24,21 @@ table:
     "A&E attendances Type 1": att_type1
     "A&E attendances Type 2": att_type2
     "A&E attendances Other A&E Department": att_other
+    "A&E attendances Booked Appointments Type 1": book_att_type1
+    "A&E attendances Booked Appointments Type 2": book_att_type2
+    "A&E attendances Booked Appointments Other Department": book_att_other
     "Attendances over 4hrs Type 1": over4_type1
     "Attendances over 4hrs Type 2": over4_type2
     "Attendances over 4hrs Other Department": over4_other
+    "Attendances over 4hrs Booked Appointments Type 1": book_over4_type1
+    "Attendances over 4hrs Booked Appointments Type 2": book_over4_type2
+    "Attendances over 4hrs Booked Appointments Other Department": book_over4_other
     "Patients who have waited 4-12 hs from DTA to admission": dta_4_to_12h
     "Patients who have waited 12+ hrs from DTA to admission": dta_12h_plus
     "Emergency admissions via A&E - Type 1": adm_type1
     "Emergency admissions via A&E - Type 2": adm_type2
     "Emergency admissions via A&E - Other A&E department": adm_other
-    "Other emergency admissions": adm_other_emergency
+    "Other emergency admissions": adm_other_emergency  
   # the six "Booked Appointments" columns map the same way
   # (book_att_type1 ... book_over4_other) once you copy their exact header names
 
