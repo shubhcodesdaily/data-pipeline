@@ -1,3 +1,14 @@
+from pathlib import Path
+import yaml
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+
+def load_rules(path):
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    return {rule["name"]: rule["sql"] for rule in config["quality_rules"]}
+
+
 RULES = {
     "orders_order_id_not_null":
         "SELECT * FROM pg.orders WHERE order_id IS NULL",

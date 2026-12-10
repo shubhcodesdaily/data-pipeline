@@ -14,3 +14,55 @@ tables:
    - name: category_translation
      file: product_category_name_translation.csv
 
+quality_rules:
+  - name: orders_order_id_not_null
+    sql: SELECT * FROM pg.orders WHERE order_id IS NULL
+  - name: orders_purchase_ts_not_null
+    sql: SELECT * FROM pg.orders WHERE order_purchase_timestamp IS NULL
+  - name: order_items_price_non_negative
+    sql: SELECT * FROM pg.order_items WHERE price < 0
+  - name: orders_unique_order_id
+    sql: SELECT order_id FROM pg.orders GROUP BY order_id HAVING COUNT(*) > 1
+  - name: order_items_orphan_product
+    sql: >-
+      SELECT oi.* FROM pg.order_items oi
+      LEFT JOIN pg.products p ON oi.product_id = p.product_id
+      WHERE p.product_id IS NULL
+  - name: order_items_null_product_id
+    sql: SELECT * FROM pg.order_items WHERE product_id IS NULL
+  - name: customers_null_unique_id
+    sql: SELECT * FROM pg.customers WHERE customer_unique_id IS NULL
+  - name: orders_orphan_customer
+    sql: >-
+      SELECT o.* FROM pg.orders o
+      LEFT JOIN pg.customers c ON o.customer_id = c.customer_id
+      WHERE c.customer_id IS NULL
+  - name: order_items_duplicate_item_id
+    sql: >-
+      SELECT order_id, order_item_id FROM pg.order_items
+      GROUP BY order_id, order_item_id HAVING COUNT(*) > 1
+  - name: customers_duplicate_customer_id
+    sql: >-
+      SELECT customer_id FROM pg.customers
+      GROUP BY customer_id HAVING COUNT(*) > 1
+  - name: order_items_negative_freight
+    sql: SELECT * FROM pg.order_items WHERE freight_value < 0
+  - name: orders_unknown_status
+    sql: >-
+      SELECT * FROM pg.orders WHERE order_status NOT IN
+      ('delivered', 'shipped', 'canceled', 'unavailable', 'invoiced',
+      'processing', 'created', 'approved')
+  - name: order_items_blank_seller
+    sql: >-
+      SELECT * FROM pg.order_items
+      WHERE seller_id IS NULL OR TRIM(seller_id) = ''
+  - name: exchange_rates_positive
+    sql: SELECT * FROM pg.exchange_rates WHERE rate IS NULL OR rate <= 0
+  - name: exchange_rates_brl_usd_daily
+    sql: >-
+      SELECT rate_date FROM pg.exchange_rates GROUP BY rate_date
+      HAVING COUNT(*) FILTER (WHERE target_currency IN ('BRL', 'USD')) < 2
+  - name: exchange_rates_brl_in_range
+    sql: >-
+      SELECT * FROM pg.exchange_rates
+      WHERE target_currency = 'BRL' AND (rate < 2 OR rate > 10)

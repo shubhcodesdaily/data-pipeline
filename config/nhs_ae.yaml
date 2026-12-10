@@ -1,0 +1,49 @@
+dataset: nhs_ae
+
+source:
+  type: csv
+  path: data/raw/nhs_ae
+  file_pattern: "*.csv"
+  skip_total_row: true          # drop the TOTAL row at load, but check it first
+
+period:
+  column: Period                # e.g. MSitAE-OCTOBER-2026
+  parse: month_name_year        # becomes 2026-10-01
+
+watermark:
+  source_name: nhs_ae_monthly
+  column: period_start          # only load months newer than this
+
+table:
+  name: nhs_ae_monthly
+  grain: [period_start, org_code]
+  columns:
+    Org Code: org_code
+    Parent Org: parent_org
+    Org name: org_name
+    "A&E attendances Type 1": att_type1
+    "A&E attendances Type 2": att_type2
+    "A&E attendances Other A&E Department": att_other
+    "Attendances over 4hrs Type 1": over4_type1
+    "Attendances over 4hrs Type 2": over4_type2
+    "Attendances over 4hrs Other Department": over4_other
+    "Patients who have waited 4-12 hs from DTA to admission": dta_4_to_12h
+    "Patients who have waited 12+ hrs from DTA to admission": dta_12h_plus
+    "Emergency admissions via A&E - Type 1": adm_type1
+    "Emergency admissions via A&E - Type 2": adm_type2
+    "Emergency admissions via A&E - Other A&E department": adm_other
+    "Other emergency admissions": adm_other_emergency
+  # the six "Booked Appointments" columns map the same way
+  # (book_att_type1 ... book_over4_other) once you copy their exact header names
+
+quality_rules:
+  - name: nhs_attendances_non_negative
+    sql: "SELECT * FROM {table} WHERE att_type1 < 0 OR att_type2 < 0 OR att_other < 0"
+  - name: nhs_over4_not_above_attendances
+    sql: "SELECT * FROM {table} WHERE over4_type1 > att_type1 OR over4_type2 > att_type2 OR over4_other > att_other"
+  - name: nhs_unique_period_org
+    sql: "SELECT period_start, org_code FROM {table} GROUP BY 1,2 HAVING COUNT(*) > 1"
+  - name: nhs_org_code_present
+    sql: "SELECT * FROM {table} WHERE org_code IS NULL OR org_code = ''"
+  - name: nhs_period_parsed
+    sql: "SELECT * FROM {table} WHERE period_start IS NULL"

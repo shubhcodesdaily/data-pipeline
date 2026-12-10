@@ -1,23 +1,25 @@
 from sources.postgres_source import connect_to_postgres
-from pipeline.quality import RULES
+from pipeline.quality import load_rules, CONFIG_DIR
 from datetime import datetime
 import psycopg2
 import os
+import sys
 from dotenv import load_dotenv
 
 load_dotenv()
 db_url = os.getenv("DB_URL")
 
 
-def run_rules(db_url):
+def run_rules(db_url, dataset="olist"):
+    rules = load_rules(CONFIG_DIR / f"{dataset}.yaml")
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-    print(f"Run ID: {run_id}")
+    print(f"Run ID: {run_id}  |  dataset: {dataset}  |  rules: {len(rules)}")
 
     duck = connect_to_postgres(db_url)
     conn = psycopg2.connect(db_url)
     cur = conn.cursor()
 
-    for name, query in RULES.items():
+    for name, query in rules.items():
         count = duck.sql(f"SELECT COUNT(*) FROM ({query})").fetchall()[0][0]
         status = "pass" if count == 0 else "fail"
         cur.execute(
@@ -41,4 +43,5 @@ def run_rules(db_url):
 
 
 if __name__ == "__main__":
-    run_rules(db_url)
+    dataset = sys.argv[1] if len(sys.argv) > 1 else "olist"
+    run_rules(db_url, dataset)
