@@ -53,3 +53,34 @@ quality_rules:
     sql: "SELECT * FROM {table} WHERE org_code IS NULL OR org_code = ''"
   - name: nhs_period_parsed
     sql: "SELECT * FROM {table} WHERE period_start IS NULL"
+
+  - name: nhs_provider_count_stable
+    sql: >-
+      WITH monthly AS (
+        SELECT period_start, COUNT(*) AS n FROM {table} GROUP BY period_start
+      ),
+      checked AS (
+        SELECT period_start, n,
+               AVG(n) OVER (ORDER BY period_start
+                            ROWS BETWEEN 6 PRECEDING AND 1 PRECEDING) AS prev_avg
+        FROM monthly
+      )
+      SELECT period_start, n, prev_avg FROM checked
+      WHERE prev_avg IS NOT NULL AND ABS(n - prev_avg) > 0.10 * prev_avg
+  - name: nhs_no_missing_months
+    sql: >-
+      WITH bounds AS (
+        SELECT MIN(period_start) AS lo, MAX(period_start) AS hi FROM {table}
+      ),
+      all_months AS (
+        SELECT CAST(range AS DATE) AS period_start
+        FROM bounds, range(bounds.lo, bounds.hi + INTERVAL '1 day', INTERVAL '1 month')
+      )
+      SELECT a.period_start FROM all_months a
+      LEFT JOIN (SELECT DISTINCT period_start FROM {table}) l
+             ON l.period_start = a.period_start
+      WHERE l.period_start IS NULL
+  - name: nhs_data_fresh
+    sql: >-
+      SELECT MAX(period_start) AS latest_month FROM {table}
+      HAVING MAX(period_start) < CURRENT_DATE - INTERVAL '4 months'    
