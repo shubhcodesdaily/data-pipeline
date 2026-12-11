@@ -12,6 +12,36 @@ def load_rules(path):
         for rule in config["quality_rules"]
     }
 
+def load_rule_specs(path):
+    """Full rule definitions from a dataset's YAML.
+
+    Each rule has a name and SQL. Optional keys:
+      severity          'error' (default) stops the run, 'warn' only reports
+      max_rejected_pct  share of the source table allowed to fail (default 0)
+    {table} in the SQL is replaced by pg.<table name from the config>.
+    """
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    table = config.get("table", {}).get("name", "")
+    return [
+        {
+            "name": rule["name"],
+            "sql": rule["sql"].replace("{table}", f"pg.{table}"),
+            "severity": rule.get("severity", "error"),
+            "max_rejected_pct": float(rule.get("max_rejected_pct", 0)),
+        }
+        for rule in config["quality_rules"]
+    ]
+
+
+def rule_status(rejected, total_rows, severity, max_rejected_pct):
+    """'pass' = nothing rejected, 'warn' = rejected but allowed, 'fail' = gate breached."""
+    if rejected == 0:
+        return "pass"
+    pct = 100.0 * rejected / total_rows if total_rows else 100.0
+    if severity == "error" and pct > max_rejected_pct:
+        return "fail"
+    return "warn"
 
 RULES = {
     "orders_order_id_not_null":
