@@ -2,9 +2,9 @@
 
 [![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml)
 
-### Tech stack: Python, SQL, PostgreSQL, Docker, pandas, Parquet, YAML-driven config, pytest, GitHub Actions CI, Gmail SMTP alerting, and Apache Airflow for scheduling (coming next) 
+## Tech stack: Python, SQL, PostgreSQL, Docker, pandas, Parquet, YAML-driven config, pytest, GitHub Actions CI, Gmail SMTP alerting, and Apache Airflow for scheduling (coming next) 
 
-A Python and PostgreSQL reusable pipeline that loads, checks, models and monitors data from **two unrelated sources** with the same code: Brazilian e-commerce orders (Olist plus a live exchange-rate API) and **NHS England A&E waiting times**, downloaded from NHS England's monthly publication. Adding a dataset means writing a YAML file, not new loading code.
+A Python and PostgreSQL pipeline that loads, checks, models and monitors data from **two unrelated sources** with the same code: Brazilian e-commerce orders (Olist plus a live exchange-rate API) and **NHS England A&E waiting times**, downloaded from NHS England's monthly publication. Adding a dataset means writing a YAML file, not new loading code.
 
 The NHS side reconciles to the published figure: my October 2026 national four-hour performance is **73.97%, against 74.0% published by NHS England**.
 
@@ -39,6 +39,103 @@ The NHS side reconciles to the published figure: my October 2026 national four-h
 ### What both share
 
 Same loader pattern, same quality runner, same watermark module, driven by one YAML file per dataset. The second dataset needed configuration and a gold query, not a new pipeline. That is the point of the project.
+
+## Business questions answered from the Olist gold table
+
+Five questions, answered with SQL against `orders_enriched` (delivered items, revenue in US dollars).
+
+| # | Business question | Result |
+|---|---|---|
+| 1 | Where does revenue come from? | São Paulo: $1.50M, 42% of items. Top 5 states: 77% of items |
+| 2 | How reliably are orders fulfilled? | Delivered 97.8%, in progress 1.7%, not fulfilled 0.5% |
+| 3 | Where do customers wait longest? | Pará 23.7 days, São Paulo 8.7, national 12.4 (a 2.7x gap) |
+| 4 | Which categories drive revenue? | Health & beauty $362.5k (9.2%). Top 5 are only 40% of revenue. Watches earn 2x per item vs bed & bath |
+| 5 | How did revenue grow? | 2.6x year on year (H1 2017 $614.9k to H1 2018 $1.62M). Peak: November 2017, +49.5% |
+
+<details>
+<summary>1. Revenue by state</summary>
+
+```sql
+SELECT customer_state,
+  ROUND(SUM(price_usd)::numeric, 2) AS revenue_usd,
+  ROUND(100.0 * COUNT(*)
+    / SUM(COUNT(*)) OVER (), 1) AS pct_items
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY customer_state
+ORDER BY revenue_usd DESC LIMIT 5;
+```
+</details>
+
+<details>
+<summary>2. Fulfilment reliability</summary>
+
+```sql
+SELECT delivery_status, COUNT(*) AS items,
+  ROUND(100.0 * COUNT(*)
+    / SUM(COUNT(*)) OVER (), 1) AS pct
+FROM orders_enriched
+GROUP BY delivery_status
+ORDER BY items DESC;
+```
+</details>
+
+<details>
+<summary>3. Longest delivery times</summary>
+
+```sql
+SELECT customer_state,
+  ROUND(AVG(delivery_days)::numeric, 1) AS avg_days,
+  COUNT(*) AS items
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY customer_state
+HAVING COUNT(*) >= 500  -- exclude small samples
+ORDER BY avg_days DESC LIMIT 5;
+```
+</details>
+
+<details>
+<summary>4. Revenue by category</summary>
+
+```sql
+SELECT category,
+  ROUND(SUM(price_usd)::numeric, 2) AS revenue_usd,
+  ROUND(100.0 * SUM(price_usd)::numeric
+    / SUM(SUM(price_usd)::numeric) OVER (), 1) AS pct_revenue,
+  ROUND((SUM(price_usd) / COUNT(*))::numeric, 2) AS avg_per_item
+FROM orders_enriched
+WHERE delivery_status = 'delivered'
+GROUP BY category
+ORDER BY revenue_usd DESC LIMIT 5;
+```
+</details>
+
+<details>
+<summary>5. Month-on-month growth</summary>
+
+```sql
+WITH monthly AS (
+  SELECT DATE_TRUNC('month', purchased_at)::date AS month,
+         SUM(price_usd)::numeric AS revenue
+  FROM orders_enriched
+  WHERE delivery_status = 'delivered'
+  GROUP BY 1
+), spine AS (  -- one row per month, so LAG never skips a gap
+  SELECT generate_series('2017-01-01'::date,
+    '2018-06-01'::date, interval '1 month')::date AS month
+)
+SELECT s.month,
+  ROUND(COALESCE(m.revenue, 0), 2) AS revenue_usd,
+  ROUND(100.0 * (COALESCE(m.revenue, 0)
+    - LAG(COALESCE(m.revenue, 0)) OVER (ORDER BY s.month))
+    / NULLIF(LAG(COALESCE(m.revenue, 0))
+      OVER (ORDER BY s.month), 0), 1) AS mom_growth_pct
+FROM spine s
+LEFT JOIN monthly m ON m.month = s.month
+ORDER BY s.month;
+```
+</details>
 
 ## What it shows
 
