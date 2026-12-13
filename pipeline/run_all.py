@@ -17,6 +17,14 @@ PIPELINES = {
         ("Build enriched table", [PY, "-m", "pipeline.transform"]),
         ("Export to Parquet", [PY, "-m", "pipeline.export_parquet"]),
     ],
+    "nhs": [
+        ("Fetch new NHS files", [PY, "-m", "sources.nhs_fetch"]),
+    ],
+    "fx": [
+        ("Fetch exchange rates", [PY, "-m", "sources.frankfurter_source"]),
+        ("Run quality checks", [PY, "-m", "pipeline.run_quality"]),
+    ],
+
     "nhs_ae": [
         ("Load NHS monthly files", [PY, "-m", "sources.nhs_source"]),
         ("Run NHS quality checks", [PY, "-m", "pipeline.run_quality", "nhs_ae"]),

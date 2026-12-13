@@ -1,0 +1,29 @@
+# Airflow for the data pipeline. Start it from this folder:  docker compose up --build
+services:
+  airflow:
+    build:
+      context: ..                       # project root, so the image can read requirements.txt
+      dockerfile: airflow/Dockerfile
+    container_name: airflow
+    command: standalone                 # scheduler, API server and UI in one container
+    ports:
+      - "127.0.0.1:8080:8080"           # reachable from this computer only
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # no login: local use only
+      PYTHONDONTWRITEBYTECODE: "1"
+      # The pipeline runs inside the container, so "localhost" would point at the
+      # container itself. This URL points at PostgreSQL on your Mac instead.
+      DB_URL: ${PIPELINE_DB_URL:?Set PIPELINE_DB_URL in airflow/.env}
+      PIPELINE_DIR: /opt/project
+      PIPELINE_PYTHON: /home/airflow/pipeline-venv/bin/python
+    volumes:
+      - ..:/opt/project                 # your project, live: edits show up without a rebuild
+      - airflow-home:/opt/airflow       # keeps Airflow's run history between restarts
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  airflow-home:
