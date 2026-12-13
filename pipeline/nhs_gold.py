@@ -4,7 +4,7 @@ import psycopg2
 from dotenv import load_dotenv
 
 GOLD_SQL = """
-DROP TABLE IF EXISTS nhs_ae_gold;
+DROP TABLE IF EXISTS nhs_ae_gold CASCADE;
 
 CREATE TABLE nhs_ae_gold AS
 WITH base AS (

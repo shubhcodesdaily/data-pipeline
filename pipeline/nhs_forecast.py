@@ -1,4 +1,5 @@
 import os
+from tkinter import CASCADE
 
 import psycopg2
 from dotenv import load_dotenv
@@ -139,7 +140,7 @@ def run(cur):
               f"above/below {TARGET}% right {model_acc}% of the time "
               f"('everyone below target' scores {base_acc}%)")
 
-    cur.execute("DROP TABLE IF EXISTS nhs_ae_forecast")
+    cur.execute("DROP TABLE IF EXISTS nhs_ae_forecast CASCADE")
     cur.execute(forecast_sql(best))
 
     cur.execute(

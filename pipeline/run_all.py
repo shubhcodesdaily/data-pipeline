@@ -15,6 +15,7 @@ PIPELINES = {
         ("Fetch exchange rates", [PY, "-m", "sources.frankfurter_source"]),
         ("Run quality checks", [PY, "-m", "pipeline.run_quality"]),
         ("Build enriched table", [PY, "-m", "pipeline.transform"]),
+        ("Publish gold views", [PY, "-m", "pipeline.publish_gold", "olist"]),
         ("Export to Parquet", [PY, "-m", "pipeline.export_parquet"]),
     ],
     "nhs": [
@@ -30,6 +31,7 @@ PIPELINES = {
         ("Run NHS quality checks", [PY, "-m", "pipeline.run_quality", "nhs_ae"]),
         ("Build NHS gold table", [PY, "-m", "pipeline.nhs_gold"]),
         ("Build NHS outlook", [PY, "-m", "pipeline.nhs_forecast"]),
+        ("Publish gold views", [PY, "-m", "pipeline.publish_gold", "nhs_ae"]),
     ],
 }
 
