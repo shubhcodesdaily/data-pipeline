@@ -2,9 +2,9 @@
 
 [![tests](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml/badge.svg)](https://github.com/shubhcodesdaily/data-pipeline/actions/workflows/tests.yaml)
 
-## Tech stack: Python, SQL, PostgreSQL, Docker, pandas, Parquet, YAML-driven config, pytest, GitHub Actions CI, Gmail SMTP alerting, and Apache Airflow for scheduling (coming next) 
+**Can the people deciding where to send help trust the numbers?**
 
-**Can the people deciding where to send help trust this data enough to act on it?** This pipeline loads, checks, models and monitors data from two unrelated sources with the same code: **NHS England A&E waiting times** (the main case) and Brazilian e-commerce orders (Olist plus a live exchange-rate API). It runs on a schedule in Airflow, publishes documented gold views behind a read-only analyst role, and copies them to BigQuery. Adding a dataset means writing a YAML file and a gold query, not a new pipeline.
+This pipeline loads, checks, models and monitors data from two unrelated sources with the same code: **NHS England A&E waiting times** (the main case) and Brazilian e-commerce orders (Olist plus a live exchange-rate API). It runs on a schedule in Airflow, publishes documented gold views behind a read-only analyst role, and copies them to BigQuery. Adding a dataset means writing a YAML file and a gold query, not a new pipeline.
 
 The NHS side reconciles to the published figure: my October 2026 national four-hour performance is **73.97%, against 74.0% published by NHS England**.
 
@@ -98,6 +98,43 @@ WHERE period_start = (SELECT MAX(period_start) FROM public.nhs_ae_gold)
   AND type1_attendances > 0              -- acute trusts only
   AND pct_within_4h < 82;
 ```
+</details>
+
+<details>
+<summary>2. Reconciliation to the published figure (<code>nhs_ae_gold</code>)</summary>
+
+```sql
+-- Recompute the national four-hour percentage for October 2026 from the gold table,
+-- then compare it with NHS England's published 74.0%.
+SELECT period_start,
+       SUM(attendances) AS attendances,
+       ROUND(100.0 * (SUM(attendances) - SUM(over_4h))
+             / NULLIF(SUM(attendances), 0), 2) AS computed_pct_within_4h
+FROM public.nhs_ae_gold
+WHERE period_start = DATE '2026-10-01'
+GROUP BY period_start;
+-- measured result: 73.97, published: 74.0
+```
+</details>
+
+<details>
+<summary>4. Trusts forecast below the 82% target, by month (<code>gold.nhs_ae_outlook</code>)</summary>
+
+```sql
+SELECT forecast_month,
+       months_ahead,
+       COUNT(*) AS acute_trusts,
+       COUNT(*) FILTER (WHERE below_target) AS forecast_below_target
+FROM gold.nhs_ae_outlook
+GROUP BY forecast_month, months_ahead
+ORDER BY forecast_month;
+```
+</details>
+
+<details>
+<summary>5. How the outlook error was measured</summary>
+
+The error figures come from a one-off backtest, not from a table, so there is no query for them. For each of 22 past months I forecast 1, 2 and 3 months ahead for the 120 acute trusts using four methods (repeat last month and three seasonal methods), then compared each forecast with what NHS England later published. "Average error" is the mean absolute gap in percentage points. The "below 82%" flag was scored as right or wrong against the actual figure and compared with a lazy rule that says every trust is below target. The baseline "repeat last month" won, so it is the method the pipeline uses (`method = naive` in the view).
 </details>
 
 The outlook (questions 4 and 5) is a baseline projection that repeats the latest month, not a clinical or operational prediction. See "NHS outlook" below.
