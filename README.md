@@ -4,41 +4,103 @@
 
 ## Tech stack: Python, SQL, PostgreSQL, Docker, pandas, Parquet, YAML-driven config, pytest, GitHub Actions CI, Gmail SMTP alerting, and Apache Airflow for scheduling (coming next) 
 
-A Python and PostgreSQL pipeline that loads, checks, models and monitors data from **two unrelated sources** with the same code: Brazilian e-commerce orders (Olist plus a live exchange-rate API) and **NHS England A&E waiting times**, downloaded from NHS England's monthly publication. Adding a dataset means writing a YAML file, not new loading code.
+**Can the people deciding where to send help trust this data enough to act on it?** This pipeline loads, checks, models and monitors data from two unrelated sources with the same code: **NHS England A&E waiting times** (the main case) and Brazilian e-commerce orders (Olist plus a live exchange-rate API). It runs on a schedule in Airflow, publishes documented gold views behind a read-only analyst role, and copies them to BigQuery. Adding a dataset means writing a YAML file and a gold query, not a new pipeline.
 
 The NHS side reconciles to the published figure: my October 2026 national four-hour performance is **73.97%, against 74.0% published by NHS England**.
 
-## The problems it solves, and what came out
+## The business problem and the solution
+
+### NHS England A&E: which trusts need help first, and can we trust the data enough to act?
+
+**The problem.** The standard is that 95% of patients are seen within four hours, but performance is far below it, and the planning target is at least 82% by March 2027. Leaders need to know which trusts are furthest from the target. But NHS England publishes one CSV per month, files are revised, each file carries a TOTAL row that double counts if summed, and one missing month can quietly distort every trend. A decision made on wrong numbers sends help to the wrong place.
+
+**The risk if the data is wrong.** Silent errors: a missing month, a half-empty file, a doubled total, or stale data that still looks fine. (A missing February 2024 file once silently shortened my own backtest.)
+
+**The solution.**
+
+| Need | What the pipeline does |
+|---|---|
+| Always up to date | Finds and downloads only months newer than the database, on a weekly Airflow schedule |
+| Safe to rerun | Each month is deleted and re-inserted in one transaction, with a watermark, so a rerun adds 0 rows |
+| Stop bad data before it reaches anyone | 8 NHS quality rules (non-negative counts, no missing months, trust count within 10% of the recent average, newest month not older than 4 months). A breach stops the run and sends an email |
+| Numbers a decision-maker can believe | Reconciled to NHS England's published figure: 73.97% against 74.0% |
+| Answers, not just tables | Gold views show national performance, trusts below target and a three-month outlook |
+
+**The result.**
+
+- 38 months loaded (October 2023 to November 2026), 0 duplicate trust-months in the gold table.
+- National performance within four hours: October 2026 74.0%, September 74.4%, August 75.1%.
+- From the October data, **114 of 120 acute trusts are forecast to stay below 82%** for November 2026. The forecast is a "repeat last month" baseline, which beat three seasonal methods in backtesting. Its average error is 2.06 points one month ahead.
+- A missing month, a half-empty file or stale data now stops the run and sends an email, instead of quietly producing wrong numbers.
 
 ### Olist e-commerce: can the orders be trusted, and what do they say?
 
-**Problem.** Orders, items, products and customers arrive as separate CSV files, prices are in Brazilian reais, and nothing says whether a rerun would double count. Before anyone can ask business questions, the data needs to be loaded safely, checked, converted to one currency and joined into one table.
+**The problem.** Orders, items, products and customers arrive as separate CSV files, prices are in Brazilian reais, and nothing says whether a rerun would double count. Before anyone can ask business questions, the data has to be loaded safely, checked, converted to one currency and joined into one table.
 
-**What the pipeline does.** It loads the five files, fetches daily exchange rates from an API, runs 16 quality rules, and builds `orders_enriched`: one row per order item with delivery days and the US dollar price.
+**The solution.** The pipeline loads the five files, fetches daily exchange rates from an API, runs 16 quality rules and builds `orders_enriched`: one row per order item with delivery days and the US dollar price.
 
-**Result.** 344,554 rows load in 8.3 s (186.2 s before batching), the gold table has 112,650 rows and 0 duplicate keys, and rerunning adds 0 rows. The clean table answers real questions:
+**The result.** 344,554 rows load in 8.3 s (186.2 s before batching), the gold table has 112,650 rows and 0 duplicate keys, and rerunning adds 0 rows. The clean table answers real questions:
 
 - São Paulo state is the biggest market: $1.50M, 42% of items sold.
 - Delivery is slow and uneven: Pará averages 23.7 days against 8.7 in São Paulo and 12.4 nationally.
 - Top category is health_beauty: $362,545.54, 9.2% of revenue.
 - Revenue grew from $614.9k in H1 2017 to $1.62M in H1 2018, with November 2017 up 49.5%.
 
-### NHS England A&E: is the four-hour standard being met, and where is it not?
+Olist is a well-known practice dataset. Its role here is to show that the same design works on a second, unrelated source.
 
-**Problem.** NHS England publishes A&E performance as one CSV per month, with revisions and a TOTAL row inside each file. Analysts need a single trusted table across months, and a way to see which trusts are furthest from the target: 95% seen within four hours as the standard, and at least 82% by March 2027 as the planning target.
+## Reusable and per-dataset
 
-**What the pipeline does.** It downloads new months automatically, validates each file (the TOTAL row must equal the sum of the trusts), loads them idempotently, runs 8 quality rules, builds `nhs_ae_gold` (one row per trust per month) and projects the next three months.
+The second dataset needed configuration, a thin source adapter and a gold query, not a new pipeline.
 
-**Result.**
+| Reused for every dataset | Written per dataset |
+|---|---|
+| Quality gate runner and its run log | A YAML config: tables, column mappings and quality rules |
+| Watermark and idempotent loading | A thin source adapter (for NHS: the fetcher and file validation) |
+| Alerts and the health report | A gold SQL file |
+| Airflow DAG helper, gold publishing, BigQuery export | |
+| CI | |
 
-- 38 months loaded (October 2023 to November 2026), 0 duplicate trust-months in the gold table.
-- National performance for October 2026 is **73.97%, against 74.0% published by NHS England**, so the numbers can be trusted.
-- From the October data, **114 of 120 acute trusts are forecast to stay below 82%** for November 2026. The forecast is a "repeat last month" baseline, which beat three seasonal methods in backtesting; its average error is 2.06 points one month ahead.
-- A missing month, a half-empty file or stale data now stops the run and sends an email, instead of quietly producing wrong numbers.
+## Business questions answered from the NHS gold views
 
-### What both share
+Five questions, answered from the `gold` views (`nhs_ae_national`, `nhs_ae_trusts_below_target`, `nhs_ae_outlook`). Targets: 95% standard, at least 82% by March 2027 (source: NHS Providers).
 
-Same loader pattern, same quality runner, same watermark module, driven by one YAML file per dataset. The second dataset needed configuration and a gold query, not a new pipeline. That is the point of the project.
+| # | Business question | Result |
+|---|---|---|
+| 1 | Is the four-hour standard being met? | No. National performance within four hours was 74.0% in October 2026 (September 74.4%, August 75.1%), against the 95% standard and the 82% target |
+| 2 | Can the number be trusted? | It matches the published figures: 73.97% computed vs 74.0% published; Type 1 60.15% vs 60.1%; booked attendances 77,118 match NHS England's commentary |
+| 3 | Which trusts are furthest from the target? | `gold.nhs_ae_trusts_below_target` lists the acute trusts below 82% in the latest month and by how many points. In the forecast, the furthest are East Cheshire 47.9%, Airedale 48.6% and Wirral 51.6% |
+| 4 | Where is performance heading? | 114 of 120 acute trusts are forecast to stay below 82% in November 2026, 114 in December and 113 in January 2027 |
+| 5 | How far can the outlook be trusted? | Average error is 2.06 points one month ahead and 3.08 three months ahead. The below-82% flag is right 96.5% of the time at one month, against 92.4% for "everyone is below" |
+
+<details>
+<summary>1. National performance by month (<code>gold.nhs_ae_national</code>)</summary>
+
+```sql
+SELECT period_start,
+       SUM(attendances) AS attendances,
+       SUM(over_4h) AS over_4h,
+       ROUND(100.0 * (SUM(attendances) - SUM(over_4h))
+             / NULLIF(SUM(attendances), 0), 1) AS pct_within_4h
+FROM public.nhs_ae_gold
+GROUP BY period_start;
+```
+</details>
+
+<details>
+<summary>3. Acute trusts below the 82% target (<code>gold.nhs_ae_trusts_below_target</code>)</summary>
+
+```sql
+SELECT org_code, org_name, period_start, pct_within_4h,
+       82 AS target_pct,
+       ROUND((82 - pct_within_4h)::numeric, 1) AS points_below_target
+FROM public.nhs_ae_gold
+WHERE period_start = (SELECT MAX(period_start) FROM public.nhs_ae_gold)
+  AND type1_attendances > 0              -- acute trusts only
+  AND pct_within_4h < 82;
+```
+</details>
+
+The outlook (questions 4 and 5) is a baseline projection that repeats the latest month, not a clinical or operational prediction. See "NHS outlook" below.
 
 ## Business questions answered from the Olist gold table
 
@@ -144,11 +206,13 @@ ORDER BY s.month;
 | Incremental, idempotent loads | Watermark table. Data and watermark are written in one transaction, so a failed run cannot mark data as loaded |
 | Config-driven design | `config/olist.yaml`, `config/nhs_ae.yaml`: tables, column mappings and quality rules |
 | Data quality as a gate | 24 named SQL rules, severity and rejected-% limits, bad rows quarantined with a run ID, run stops on breach |
+| Orchestration | Airflow 3 in Docker: `nhs_ae_weekly`, `fx_daily` and a manual `olist_manual` DAG, with retries and a health report after each run |
+| Serving analysts | A `gold` schema of documented views, and a read-only `analyst` role that can see only that schema |
+| Cloud | The gold views are copied to BigQuery, with a row-count check after every load |
 | Monitoring | Run log tables, failure emails, one-command health report |
 | Defensive ingestion | Files validated before the database is touched; NHS TOTAL rows reconciled to the sum of trusts |
-| Automatic NHS updates | Fetcher finds and downloads only months newer than the database, with retries and clear errors |
 | Honest analysis | Forecast backtested against a naive baseline; the baseline won, and the pipeline ships it |
-| Testing and CI | 24 offline tests run in GitHub Actions on every push |
+| Testing and CI | Offline tests run in GitHub Actions on every push |
 
 ## Architecture
 
@@ -157,40 +221,73 @@ flowchart LR
     A[Olist CSVs] --> B
     C[Frankfurter FX API] --> B
     D[NHS England monthly CSVs<br/>auto-fetched] --> B
+    AF[Airflow<br/>schedules and retries] -.-> B
     B[Load: validate, then<br/>idempotent insert + watermark] --> E[(PostgreSQL<br/>bronze tables)]
     E --> F{Quality gate<br/>24 SQL rules}
     F -- breach --> G[Stop run<br/>email alert]
     F -- pass --> H[Gold tables<br/>orders_enriched<br/>nhs_ae_gold]
-    H --> I[Parquet export]
     H --> J[NHS outlook<br/>nhs_ae_forecast]
+    H --> V[gold schema<br/>10 documented views]
+    J --> V
+    V --> R[Read-only analyst role]
+    V --> BQ[(BigQuery<br/>copy of the gold views)]
     B -.-> K[(Run log<br/>pipeline_runs)]
     F -.-> L[(dq_results<br/>rejects)]
     K --> M[Health report]
     L --> M
 ```
 
-Layers: **bronze** (raw as loaded) → **checked by the gate** → **gold** (built for questions). The Olist gold table is `orders_enriched` (one row per order item, with delivery days and the US dollar price). The NHS gold table is `nhs_ae_gold` (one row per trust per month).
+### Medallion layers
+
+| Layer | What it is | Where it lives |
+|---|---|---|
+| Bronze | Raw data as loaded, with load metadata | The loaded PostgreSQL tables |
+| Checked | Rows that pass the quality gate. Failing rows are quarantined with a run ID, and a breach stops the run | `dq_results` and `rejects` (enforced by the gate, not a separate set of tables) |
+| Gold | Tables built for questions, and documented views on top | `orders_enriched`, `nhs_ae_gold`, and the 10 views in the `gold` schema (6 Olist, 4 NHS) |
 
 ```
 config/      YAML per dataset: tables, column mappings, quality rules
 sources/     Loaders: Olist CSVs, FX API, NHS files, NHS fetcher
-pipeline/    Quality gate, run log, alerts, gold builds, forecast, health report, run_all
-tests/       Offline unit tests (run in CI)
+pipeline/    Quality gate, run log, alerts, gold builds, forecast, health report, gold publishing, BigQuery export, run_all
+sql/         Gold views and the analyst role
+airflow/     Docker setup and the DAGs
+tests/       Offline tests (run in CI)
 ```
+
+## Airflow
+
+Airflow 3 runs in Docker and calls the same commands you would run by hand (`python -m pipeline.run_all <name>`), then the health report.
+
+| DAG | Schedule | Notes |
+|---|---|---|
+| `nhs_ae_weekly` | Mondays 06:00, Europe/London | Fetch new months, load, quality gate, gold, outlook, publish views |
+| `fx_daily` | Weekdays 17:30 | Fetch exchange rates, quality checks |
+| `olist_manual` | Trigger only | Full Olist run |
+
+Each task retries once after 15 minutes, and the health report runs even if the pipeline step fails. I triggered `nhs_ae_weekly` and `fx_daily` and both completed successfully. Scheduled runs happen only while the machine and Docker are on.
+
+## Gold schema and analyst access
+
+Every run finishes by recreating the documented views in the `gold` schema in one transaction, so an analyst never sees a half-built schema. Each view has a comment that states the business question it answers. The `analyst` role is read-only (queries capped at 60 s, 5 connections) and cannot see the raw tables. I tested it: it reads the gold views, gets "permission denied" on a raw table, and cannot create a table. The analyst password is passed on the command line when the role is created and is never saved in a file.
+
+## BigQuery
+
+`python3 -m pipeline.export_bigquery` copies the 10 gold views to a `gold` dataset in BigQuery (EU). Each table is replaced on every load, so a rerun never appends, and the row count is checked after every load. PostgreSQL stays the system of record, so the BigQuery copy can be rebuilt at any time. I checked that `monthly_revenue` in BigQuery matches the PostgreSQL view.
 
 ## Results (measured on my 2.3 GHz Intel MacBook, PostgreSQL 16 in Docker)
 
 | What | Result |
 |---|---|
 | Olist rows loaded | 344,554 across 5 tables |
-| Load time | **186.2 s → 8.3 s (about 22x faster)** by replacing row-by-row inserts with 5,000-row batches |
-| Storage | 44.5 MB of CSV → 25.4 MB of Parquet (43% smaller) |
+| Load time | **186.2 s to 8.3 s (about 22x faster)** by replacing row-by-row inserts with 5,000-row batches |
+| Storage | 44.5 MB of CSV to 25.4 MB of Parquet (43% smaller) |
 | Full Olist run (load, FX, quality, gold, Parquet) | 14.2 s warm |
 | Incremental proof | Orders replay loaded 51,156 then 61,494 rows (112,650 in total), then **0** on rerun. FX fetch added 64,530 rows, then 0 |
 | Gold table | 112,650 rows, 0 duplicate keys. Delivery status 110,189 / 1,912 / 549 adds up to the total |
 | NHS data | 38 monthly files, October 2023 to November 2026, 191 providers in the newest month |
 | NHS reconciliation | October 2026: 73.97% computed vs 74.0% published (Type 1: 60.15% vs 60.1%). Booked attendances 77,118, matching NHS England's commentary |
 | Full NHS run (load, gate, gold, outlook) | 38.3 s |
+| Gold schema and BigQuery | 10 views published, 10 tables exported |
 
 Numbers are relative gains on a laptop, not production capacity.
 
@@ -209,7 +306,7 @@ Per rule, the runner counts rejected rows, writes pass / warn / fail to `dq_resu
 
 Rules cover validity (non-negative counts, parsed periods), consistency (over-4-hours never above attendances), uniqueness (one row per trust per month), and for NHS also **completeness** (no missing months between first and last), **volume** (number of trusts within 10% of the previous six-month average) and **freshness** (newest month not older than 4 months).
 
-I proved the gate can fail, not only pass: I injected a bad NHS row, the run stopped at "Run NHS quality checks", an alert email arrived, and a clean rerun passed. The completeness rule exists because a missing February 2024 file once silently shortened my backtest.
+I proved the gate can fail, not only pass: I injected a bad NHS row, the run stopped at "Run NHS quality checks", an alert email arrived, and a clean rerun passed.
 
 ## Monitoring
 
@@ -243,14 +340,23 @@ Headline from the October 2026 data: **114 of 120 acute trusts are forecast to r
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 docker run --name olist-db -e POSTGRES_PASSWORD=<choose one> -e POSTGRES_DB=olist -p 5432:5432 -d postgres:16
-cp .env.example .env        # set DB_URL (and optionally the ALERT_EMAIL_* values)
+cp .env.example .env        # set DB_URL (and optionally the ALERT_EMAIL_* and BQ_PROJECT values)
 
 python3 -m pipeline.run_all olist       # needs the Olist CSVs in the folder named in config/olist.yaml
-python3 -m sources.nhs_fetch            # download new NHS months
-python3 -m pipeline.run_all nhs_ae      # load, quality gate, gold table, outlook
+python3 -m pipeline.run_all nhs_ae      # fetch new NHS months, load, quality gate, gold, outlook, publish views
 python3 -m pipeline.health              # health report
 
-python3 -m pytest tests/test_unit.py tests/test_gate.py tests/test_health.py tests/test_fetch.py -v
+# read-only analyst role (pass the password on the command line, never in a file)
+docker exec -i olist-db psql -U postgres -d olist -v analyst_password='<choose one>' < sql/analyst_role.sql
+
+# optional: copy the gold views to BigQuery (needs BQ_PROJECT and a Google login)
+python3 -m pipeline.export_bigquery
+
+# optional: Airflow on http://localhost:8080
+cp airflow/.env.example airflow/.env    # set PIPELINE_DB_URL to the host.docker.internal form
+cd airflow && docker compose up
+
+python3 -m pytest -v
 ```
 
 ## Every number used in this project
@@ -275,7 +381,6 @@ All figures come from my own runs unless a source is named. Performance figures 
 | Statistic | Value |
 |---|---|
 | Load time | 186.2 s to 8.3 s (about 22x faster), 5,000-row batches instead of row by row |
-| Query time | 0.882 s to 0.567 s (about 36% faster), median of 3 runs |
 | Storage | 44.5 MB CSV to 25.4 MB Parquet (about 43% smaller) |
 | Full Olist run | 14.2 s warm |
 | Orders incremental replay | 51,156 rows, then 61,494 (sum 112,650), then 0 |
@@ -287,7 +392,6 @@ All figures come from my own runs unless a source is named. Performance figures 
 |---|---|
 | Rules | 24 in total: 13 Olist, 3 FX, 8 NHS |
 | Rule test | 3 FX rules caught an injected bad row; an injected bad NHS row stopped the run and sent an email |
-| Offline tests in CI | 24 (8 unit, 7 quality gate, 4 health report, 5 fetcher) |
 
 ### NHS England A&E
 
@@ -320,12 +424,16 @@ At one month ahead the other two seasonal methods scored 2.82 and 2.94. The base
 
 ## Limits, stated plainly
 
-- **Runs on demand.** Scheduling with Airflow is the next step; today a person runs the commands.
-- **Local only.** PostgreSQL in Docker. An S3 + Athena layer is planned.
+- **Schedules need the machine on.** Airflow runs locally in Docker, so scheduled runs happen only while the Mac and Docker are running. Cloud hosting is a later step.
+- **BigQuery export is a manual command.** It is not yet an Airflow task. The copy lives in a free-trial Google Cloud project, and it can be rebuilt from PostgreSQL with one command.
+- **No dashboard in this repo yet.** The gold views are ready for one.
 - **Watermark limit.** A normal run skips months at or before the watermark. NHS republishes revised months, so picking up a revision needs `python3 -m sources.nhs_source --force` (safe: each month is deleted and re-inserted in one transaction).
 - **Gold SQL is per dataset.** Loading and quality are config-driven; business logic stays in SQL per sector, on purpose.
 - **Batch only.** No streaming.
-- **Data.** Olist is a public dataset. NHS A&E monthly statistics are published aggregate counts per trust, with no patient-level data.
+
+## Data handling
+
+NHS A&E statistics are published aggregate counts per trust, with no patient-level data. Olist is a public dataset. No personal data is processed. Secrets (database password, email credentials) live only in git-ignored `.env` files, and the analyst role can read the gold schema only.
 
 ## Data sources
 
